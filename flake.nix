@@ -65,9 +65,9 @@
           craneLib = (crane.mkLib pkgs).overrideToolchain rust-toolchain;
           on = opam-nix.lib.${system};
 
-          # Setup base ocaml tooling.
+          # Setup base OCaml compiler.
           ocamlBasePackagesQuery = {
-            ocaml-variants = "5.5.1+options,ocaml-option-flambda";
+            ocaml-variants = "5.5.2+options,ocaml-option-flambda";
             ocaml-config = "*";
             miru = "*";
             miru-repl = "*";
@@ -84,8 +84,8 @@
           } (lib.cleanSource ./.) (ocamlBasePackagesQuery // ocamlDevPackagesQuery);
           baseOcamlCompiler = baseOcamlScope.ocaml-compiler;
 
-          # Build the miru-machine static object, which depends on the base ocaml compiler
-          # due to ocaml-interop.
+          # Build the `miru-machine` static object that uses `ocaml-interop`, thus
+          # transitively depending on OCaml.
           rustSrc = craneLib.cleanCargoSource ./.;
           miruMachineCommonArgs = {
             pname = "miru-machine";
@@ -103,15 +103,15 @@
             }
           );
 
-          # Inject the miru-machine static object into miru. additionally, setup injection
-          # env variables for conditional compilation on the dune side.
+          # Inject the miru-machine static object into miru. additionally, setup
+          # injection env variables for conditional compilation on the dune side.
           ocamlScope = baseOcamlScope.overrideScope (
             _: prev: {
               inherit miru-machine;
 
               miru = prev.miru.overrideAttrs (_: {
-                # When inside the Nix builder, it'll use the static object prepared by
-                # crane instead of trying to build it itself.
+                # When inside the Nix builder, it'll use the static object prepared
+                # by crane instead of trying to build it itself.
                 IS_NIX_BUILD_ENV = "true";
                 CRANE_MIRU_MACHINE_DIR = miru-machine;
               });
