@@ -1,395 +1,321 @@
-#+begin_quote
+
 *NOTE:* This document outlines the language's design, feature sets,
 trade offs, soundness and related aspects. It aims to provide a
-detailed and unambiguous reference. It is an ongoing process, and
-nothing is finalized.
+detailed and unambiguous reference to build off of. It is an ongoing
+process, and nothing is finalized; things can and will change with
+time.
 #+end_quote
 
-Miru is a strictly evaluated functional language from the ML family
-that uses S-expressions for its primary syntax. It aims to compose
-bleeding edge computer science research like effects handlers,
-co-effects, ordered modalities, first-class modules, liquid refinement
-types, and others orthogonally. It is designed to be maximally
-pragmatic and useful for general purpose computing while retaining the
-necessary features to function as a strong scientific language.
+Miru is a strictly evaluated functional language from the ML
+family. It aims to compose bleeding edge computer science research in
+domains like lexical effects handlers, capabilities, ordered
+modalities, first-class modules, liquid refinement types, and others
+orthogonally. It is designed to be maximally pragmatic and useful for
+general purpose computing while retaining the necessary features to
+function as a good scientific language.
 
 * 1. Starting out with comments
 
-The easiest way to comment is by prefixing a phrase with ~;~. The number
-of ~;~ characters that follow changes the semantic meaning of the
-comment.
+We can comment a term by wrapping it inside a ~/* ... */~ block or
+prefixing it with ~//~. Comments can be nested.
 
-#+begin_src clojure
-; This comment is used for inline or internal notes.
-;; This comment used for standalone lines.
+#+begin_src scala
+// This is a single line comment.
 
-;;; This comment is used for documentation. It is placed on top of
-;;; expressions or declarations.
+/* This is a /* partially nested */ block comment. */
 
-#! Hashbangs are also treated as comments. They are semantically the
-#! same as `;;`.
+/** This is a documentation comment.
+  * It is placed directly on top of terms or declarations. */
+
+/// This is also a documentation comment; just one-liner.
+
+#! Hashbangs are treated identically to comments.
 #+end_src
-
-Miru has various built-in reader macros. One of them is the discard
-reader macro ~#_~. It discards any form that immediately follows it,
-essentially turning the form into an inplace comment. An indentation
-delimiter between the reader macro and the form is mandatory when the
-first token of the form is a valid identifier.
-
-#+begin_src clojure
-(+ 1 #_ 2 3) ; (+ 1 3)
-
-(+ 1 #_2 3)
-;;   ^^^ ERROR: Unbounded reader macro `_2`.
-
-(+ 1 #_(+ 1 1) 3) ; (+ 1 3)
-                  ; It works because `(` is not a valid identifier.
-#+end_src
-
-To note, reader macros are not user extensible. Extensible reader
-macros are an evergreen minefield of broken tooling that Miru aims to
-avoid. We'll look into safer alternatives down the line.
 
 * 2. Within bindings
 
-** 2.1. Named and function bindings
+** 2.1. Name and function bindings
 
-Bindings use the ~val~-form. This includes nullary (arity = 0) named
+Bindings use the ~val~ keyword. This includes nullary (arity = 0) name
 bindings and fixed-arity (arity >= 1) function bindings. They are
-immutable and sequential.
+immutable, and sequential. Although, they behave as structural items
+when placed directly inside a module namespace (top-level); explicit
+~in~ sequencing is not required in such cases.
 
-#+begin_src clojure
-(val name "Miru") ; This is a named binding.
+#+begin_src scala
+// This is a name binding.
+val name = "Miru"
 
-;; This is a unary function binding. Arguments are passed in tuple
-;; form [<x> <y> ...].
-(val greet [name]
-  (String/concat " " '("Hello" name))) ; '(...) is a list at all
-                                       ; times, never a quotation.
+// This is a unary function binding.
+val greet name =
+  string.concat " " ["Hello", name] // [<x>, <y>, ...] is a list.
+;; // `;;` is optional and only required in REPL to end terms.
 
-;; Now, we can apply the function.
-(greet name) ; Hello Miru
+val () = // This serves as the entrypoint by convention.
+  greet name |> ignore // We discard/ignore the result.
 #+end_src
 
-In this example, ~String~ is a module, ~/~ is the universal inspection
-operator, and ~concat~ is a binary function defined inside the ~String~
-module. Note that all bindings and types in Miru follow the ~kebab-case~
-convention; the only exceptions include modules and type constructors
-which use ~Header-kebab-case~.
+In this example, ~string~ is a module, ~.~ is the qualifier, and ~concat~ is
+a binary function. Of note, modules are just first-class structural
+records with a tad-bit nicer organizational syntax. This has some
+important consequences that we'll explore in later chapters.
 
-Bindings being sequential make shadowing an intrinsic property. In
-fact, a binding of arbitrary arity can be shadowed by another binding
-of the same name, regardless of its arity.
+Bindings being sequential make shadowing very natural. In fact, a
+binding of arbitrary arity can be shadowed by another binding of the
+same name, regardless of its arity.
 
-#+begin_src clojure
-(val x 10)
+#+begin_src scala
+val x = 10
 
-;; Evaluates `x` to 10 and rebinds it to 30, shadowing the previous
-;; `x`.
-(val x (+ x 20))
+// Shadow `x` with a new value.
+val x = x + 20
 
-;; Shadows `x` with a new function binding. A function binding is just
-;; a lambda bound to a named binding.
-(val x [y z]
-  ; `x` inside the body refers to the outer named binding returning
-  ; `30`. Functions are non-recursive by default to preserve the
-  ; sequential semantics; if `x` wasn't defined in the immediate
-  ; parent scope, this would fail to compile.
-  (+ x (* y z))) 
+// Shadow `x` with a new function binding.
+val x y z =
+  // `x` inside this body refers to the name binding in the immediate
+  // parent scope. Functions are non-recursive by default to preserve
+  // the sequential semantics.
+  x + y * z
 
-;; Basic function application.
-(x 2 3) ; 36
+// Shadow `x` with a new value.
+val x = x 2 3
+#+end_src
 
-;; Evaluates `x` and rebinds the value to the same name. This is not a
-;; recursive call.
-(val x (x 2 3))
+Binary functions are allowed to be infixed. By default, they are
+left-associative and have precedence just above comparison/logical
+operators but below arithmetic addition. We can override this by
+defining a ~fixity~ group and binding it to the function with ~infix~.
+
+#+begin_src scala
+val y = 2 x 3 x 5 // Evaluates as (x (x 2 3) 5)
+
+fixity infix_x = {
+  associativity = Right, // One of: Left | Right | NonAssociative
+  above = [addition], // A pre-registered fixity group.
+  below = []
+}
+
+infix x : infix_x
+val z = 2 x 3 x 5 // Evaluates as (x 2 (x 3 5))
+#+end_src
+
+Fixity groups can also be inlined.
+
+#+begin_src scala
+infix x : { associativity = Right, above = [addition], below = [] }
+val z = 2 x 3 x 5 // Evaluated as (x 2 (x 3 5))
 #+end_src
 
 ** 2.2. Sequential scopes, threading and parallel bindings
 
-~val~-form is sequential but requires an existing scope to bind to. In
-such cases, we can use the ~begin~-form to introduce a fresh top-down
-sequential scope.
+We can introduce a new sequential scope using ~(...)~. In the following
+example, ~x~ is a term, thus the ~in~ keyword is required to sequence the
+bindings.
 
-#+begin_src clojure
-(begin
-  (val x 10)
-  (val y 11)
-  (+ x y)) ; 21
+#+begin_src scala
+val a = (
+  val x = 10 in
+  val y = 11 in
+  x + y
+) // 21
 #+end_src
 
-Threading is performed using the ~do~-form. It is strictly thread-last
-i.e. the value to be threaded is applied as the last argument of each
-partial application.
+Threading or piping is performed using the ~|>~ binary function. It is
+strictly thread-last i.e. the value to be threaded is applied as the
+last argument of each partial application. In the following e.g. ~..=~
+defines an inclusive range.
 
-#+begin_src clojure
-(do
-  (..= 1 6) ; An inclusive range.
-  (filter odd?)
-  (foldr + 0)) ; 9
+#+begin_src scala
+val a = 1..=6
+|> Stream.filter (fun x -> x mod 2 != 0) 
+|> Stream.reduce (+) // 9
 #+end_src
 
 Parallel bindings can be introduced using two ways:
-+ Product unpacking
-+ ~and~-form
++ Product type unpacking.
++ ~val~ ... ~and~ ... chaining.
 
 Miru only allows us to unpack product types i.e. tuples and records
-using the ~val~-form because they can be unpacked using a single
-exhaustive pattern. This doesn't hold true for sum types or arbitrary
-data structures like lists or arrays; the ~match~-form is a better fit
+using ~val~. This is because product types can be unpacked using a
+single exhaustive pattern. This doesn't hold true for sum types or
+arbitrary data structures like lists or arrays; ~match~ is a better fit
 for those use-cases.
 
-#+begin_src clojure
-;; `a` and `b` are evaluated in parallel.
-(let [a b] [1.0 "Hello, World!"])
+#+begin_src scala
+val (a, b) = (1.0, "Hello, World!") // (<x>, <y>, ...) is a tuple.
 #+end_src
 
-~and~-form allows us to introduce multiple distinct bindings
-simultaneously. All expressions in a binding chain are evaluated in
-parallel within the parent scope before any new symbols are bound.
+Unlike in OCaml, ~(...)~ are not optional for tuples in Miru.
 
-#+begin_src clojure
-;; These expressions are evaluated parallely in the parent scope; `x`
-;; can't query it's environment to read the value of `y`.
-(val y 39)
-(and x (+ y 1))
-;;        ^ ERROR: Unbound binding `y`.
+The ~and~ keyword in a ~val~ ... ~and~ ... chain allows us to introduce
+multiple distinct bindings simultaneously. All terms in a binding
+chain are evaluated in parallel within the parent scope before any new
+symbols are bound.
+
+In the following example, the terms are evaluated parallelly in the
+parent scope i.e. ~x~ can't query it's environment to read the value of
+~y~ and vice-versa.
+
+#+begin_src scala
+val y = 39
+and x = y + 1 in
+//      ^ ERROR: Unbound binding `y`
+x + y
 #+end_src
 
-This makes `and`-form great for handling mutual recursion. When
-function bindings are chained using the `and`-form, they share a
-mutual scope, allowing them to freely reference one another regardless
-of their lexical ordering. Let's take a brief look at recursion in the
-next section.
+This makes ~val~ ... ~and~ ... chains great for handling mutually
+recursive functions. Sharing a mutual scope while being lazy (thunks),
+allows them to freely reference each other regardless of their lexical
+ordering. Let's take a look at recursion in the next section.
 
 ** 2.3. Recursion
 
-Recursive functions must be marked with the ~rec~ keyword. Let's start
-with a tail-recursive implementation of factorial. Miru will perform
-tail-call elimination for all tail-recursive functions.
+Recursive functions must be marked using the ~rec~ keyword. Let's
+explore a tail-recursive implementation of factorial. Miru will
+perform tail-call elimination for all tail-recursive functions.
 
-#+begin_src clojure
-(val rec factorial [n acc]
-  (if (<= n 1)
-    acc
-    (factorial (- n 1) (* n acc))))
+#+begin_src ocaml
+val rec factorial n acc =
+  if n <= 1
+    then acc
+    else factorial (n - 1) (n * acc)
 
-(factorial 6 1) ; 720
+val () =
+  factorial 6 1 |> ignore
 #+end_src
 
-If we try to do the same but without the ~rec~ keyword, we are greeted
-with an error.
+We can extend this to mutually recursive functions as stated before.
+Additionally, we can also use ~match~ to create an unary anonymous
+function that immediately pattern-matches on that argument.
 
-#+begin_src clojure
-(val factorial [n acc]
-  (if (<= n 1)
-    acc
-    (factorial (- n 1) (* n acc))))
-;;  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ERROR: Unbound binding `factorial`.
-;;                                 Did you mean to mark `factorial` as
-;;                                 recursive?
-;;
-;;                                 1 |(val rec factorial [n acc]
-;;                                         ++++         +
+#+begin_src scala
+val rec is_even n =
+  match n with
+  | 0 -> true
+  | n -> is_odd (n - 1)
+
+and is_odd = match
+| 0 -> false
+| n -> is_even (n - 1)
 #+end_src
 
-We can extend this naturally to mutually recursive functions.
-
-#+begin_src clojure
-(val rec even? [n] ; Boolean functions end in `?` as convention.
-  (match n
-    0 true
-    n (odd? (- n 1))))
-
-(and odd? [n]
-  (match n
-    0 false
-    n (even? (- n 1))))
-#+end_src
-
-An entire sequence of ~val~ and ~and~-forms must either be entirely
+An entire sequence of ~val~ ... ~and~ ... chains must either be entirely
 mutually recursive or non-recursive. We can't mix both behaviors
 within the same chain.
-
-Miru supports fixed-point recursion using ~Function/fix~, allowing us to
-bypass explicit recursion specifiers entirely. Any function definition
-can be treated as a fixed point by mapping it to a core combinator.
-
-Below, we reimplement the factorial function using this fixed-point
-style, the ~fun~-form, and the ~#(...)~ reader macro for ~fun~-forms.
-
-#+begin_src clojure 
-(val factorial (Function/fix
-  ; `%` denotes the first argument. `%n` denotes the nth
-  ; argument.
-  #(if (<= %2 1)
-     acc
-     (% (- %2 1) (* %2 %3))))))
-#+end_src
-
-This can also be written using the plain old ~fun~-form.
-
-#+begin_src clojure
-(val factorial (Function/fix
-  (fun [self n acc]
-    (if (<= n 1)
-      acc
-      (self (- n 1) (* n acc)))))))
-#+end_src
-
-Fix-points aren't limited to functions; we can also find fix-points of
-data types. We'll explore them and their orthogonal variants in later
-chapters.
 
 ** 2.4. Automatic currying
 
 Miru supports automatic currying. Consequently, variadic arguments,
-named arguments, and default arguments are not supported due to their
-structural incompatibility and awkwardness.
+named arguments, and default arguments are not allowed because they
+are structurally incompatible and awkward.
 
-The need for named arguments is entirely replaced by utilizing (stack
-allocated) structural records instead. Similarly, default arguments
-can be replaced by composing functions returning a default record
-value with functional update. We'll learn more about them in later
-chapters.
+The need for named arguments is entirely replaced by utilizing stack
+allocated records (with speculative field spill into registers).
+Similarly, default arguments can be replaced by composing functions
+returning a default record value with functional update. We'll learn
+more about them in later chapters.
 
-#+begin_src clojure
-(val multiply [a b]
-  (* a b))
+#+begin_src scala
+val multiply a b = a * b
 
-(val multiply-by-5 (multiply 5)) ; It wraps a lambda that expects the
-                                 ; remaining arguments.
-                                 
-(multiply-by-5 10) ; 50
+val by_five = multiply 5 // It wraps a lambda that expects the
+                         // remaining arguments.
+val () =
+  by_five 10 |> ignore
 #+end_src
 
-Currying makes composition clean and natural. In this example, `(* 2)`
-wraps a lambda that expects a second argument.
+Currying enables clean and natural composition.
 
-#+begin_src clojure
-(val new-list (List/map (* 2) '(1 2 3 4))) ; '(2 4 6 8)
+#+begin_src scala
+val doubles = Stream.map ((*) 2) [1, 2, 3, 4] // [2, 4, 6, 8]
 #+end_src
 
 ** 2.5. Type annotations
 
-Let's get back to the ~greet~ function, which is inferred as ~string ->
-string~. We can also use the ~val~-annotation form to define the type
-of a binding ourselves.
+Let's refer back to the ~greet~ function. Its type signature is inferred
+as ~string.t -> string.t~ i.e. a mapping taking a value of type ~string.t~
+to produce another value of type ~string.t~. Alternatively, we can use a
+~val~ signature to specify the types ourselves and place in directly
+above the implementation. In-fact, there are no separate interface
+files in Miru.
 
-#+begin_src clojure
-(val greet : string -> string) ; `greet` is the name of the binding.
-                               ; The name is separated from the
-                               ; signature using the type marker
-                               ; `:`. `->` is a mapping; it takes a
-                               ; string as input and maps it to
-                               ; another string as output.
+#+begin_src ocaml
+val greet : string.t -> string.t
+val greet name =
+  string.concat " " ["Hello", name]
 #+end_src
+
+~*.t~ will be a recurring theme in Miru. This is because all primitive
+and first-class composite types are just modules exporting an
+abstract type ~t~.
 
 Let's annotate the ~multiply~ function we made use of in the currying
-example.
+example. The signature is curried.
 
-#+begin_src clojure
-(val multiply : int -> int -> int) ; The signature is curried. The
-                                   ; last type in the chain is the
-                                   ; return type of the entire
-                                   ; expression.
-(val multiply [a b]
-  (* a b)) ; The result of the last expression is automatically
-           ; returned from this scope. No return keyword required.
+#+begin_src ocaml
+val multiply : int.t -> int.t -> int.t
+val multiply a b = a * b
 #+end_src
 
-We can partially annotate fields we care about while leaving the
+We can partially annotate parameters we care about while leaving the
 others for the compiler to infer using type holes ~_~.
 
-#+begin_src clojure
-(val multiply : _ -> _ -> int)
-(val multiply [a b]
-  (* a b))
+#+begin_src ocaml
+val multiply : _ -> _ -> int.t
+val multiply a b = a * b
 #+end_src
 
-Type holes are not just limited to types, they can also be used as
-placeholders for effects, contexts, modalities and refinement
-predicates. Any unannotated component acts as an implicit type hole,
-allowing us to specify only the exact constraints we care about at any
-given time.
+Any unannotated component acts as an implicit type hole, allowing us
+to specify only the exact constraints we care about at any given time.
+This property allows us to annotate parameters and terms inline.
 
-We can annotate inline parameters and expressions with types
-by reusing the exact same ~val~-annotation format we use at the top
-level.
-
-#+begin_src clojure 
-(val multiply [(val a : int) b]
-;;             ^^^^^^^^^^^^^ example of an annotation.
-  (val (* a b) : int))
-;;     ^^^^^^^ expressions are also allowed.
+#+begin_src ocaml
+val multiply (a : int.t) b : int.t = (a * b : int.t)
 #+end_src
 
-There is no separate type marker for returning value; we annotate the
-final returning expression directly. This is semantically the same as:
+This is isomorphic to the following signature:
 
-#+begin_src clojure
-(val multiply : int -> _ -> int)
-(val multiply [a b]
-  (* a b))
+#+begin_src ocaml
+val multiply : int.t -> _ -> int.t
+val multiply a b = a * b
 #+end_src
 
 #+begin_quote
-*NOTE:* While inline expressions offer a flexible way to guide the
+*NOTE:* While inline annotations offer a flexible way to guide the
 compiler locally, they should be used sparingly. Whenever a function
-signature becomes complex, involving dense modal logic, effects, or
-refinements, the top-level ~val~-annotation form is preferred to keep
-things readable.
+signature becomes complex, a dedicated ~val~ signature is preferred to
+keep things readable.
 #+end_quote
 
 ** 2.6. Calling a function just for its value and/or side-effects
 
 As stated before, function bindings must have arity >= 1. Some
-functions naturally don't take any arguments, so we use the `unit`
+functions naturally don't take any arguments, so we use the ~unit.t~
 type for the first argument, effectively calling the function only for
 its value and/or side-effects.
 
-#+begin_src clojure
-(val hello-world : unit -> string)
-;;                 ^^^^ is the unit type.
-(val hello-world [()]
-;;                ^^ is the unit value.
-  "Hello, World!")
+#+begin_src ocaml
+val hello_world : unit.t -> string.t
+val hello_world () = "Hello, World!"
 
-;; This is how we'd call the function.
-(hello-world ())
+val () =
+  hello_world () |> ignore
 #+end_src
 
 We'll look into how Miru tracks side-effects in its type system in
 later chapters.
 
-** 2.7. Lambdas and aliasing
+** 2.7. Symbolic functions
 
-We can define functions using lambdas and named bindings.
+Symbolic functions are valid, but must be defined inside ~(...)~.
 
-#+begin_src clojure
-(val square (fun [x] (* x x)))
+#+begin_src scala
+val (~/) x = 1. / x
+val (-/) x y = (x - y) / (y - x) 
 
-;; Or, we could always use the reader form.
-(val square #(* % %))
-
-(square 6) ; 36
-#+end_src
-
-If we want to alias a function, we simply do:
-
-#+begin_src clojure
-(val aliased-square square)
-#+end_src
-
-** 2.8. Symbolic functions
-
-Symbolic functions are valid, but they must be defined inside an
-enclosure ~(...)~.
-
-#+begin_src clojure
-(val (~/) [x] (/ 1.0 x))
-
-(~/ 4.0) ; 0.25
+val () =
+  (~/) 4.0 |> ignore; // `;` is the sequencing operator. It expects
+  (-/) 4 5 |> ignore // the LHS to be of type `unit.t`.
 #+end_src
 
 * 3. Within strings
@@ -398,89 +324,101 @@ enclosure ~(...)~.
 
 Before we start printing values, we need to explore strings and their
 forms. We start with standard strings and the ability to tag them. In
-this example, ~#"~ always closes with ~"#~. Tags can also be named using
-~#<name>"~ and ~"<name>#~ pairs.
+the following example, ~#"~ always closes with ~"#~. Tags can be named
+using ~#<name>"~ and ~"<name>#~ pairs or using repeated hash pairs like
+~###"~ and ~"###~.
 
-#+begin_src clojure
-(val str "I'm a normal string")
-
-(val str #"I'm a tagged string with no name"#)
-
-(val str #tag"I'm a tagged string with a name"tag#)
+#+begin_src ocaml
+val str_1 = "I'm a normal string"
+val str_2 = #"I'm a tagged string with no name"#
+val str_3 = #custom"I'm a tagged string with a custom name"custom#
 #+end_src
 
 ** 3.2. Raw strings
 
-Raw strings are fully supported.
+Raw strings are native and support tagging.
 
-#+begin_src clojure
-(val str r"I'm a raw string\n")
-
-(val str r#"I can also be tagged\n"#)
+#+begin_src ocaml
+val str_1 = r"I'm a raw string\n"
+val str_2 = r##"I can also be tagged\n"##
 #+end_src
 
 ** 3.3. Format strings/constructors
 
-Format strings are special because they aren't actually strings at
-all. They allow interpolation and are desugared into generalized
-variant constructors, much like in OCaml. They retain the "string"
-designation purely for convenience and similarity, though calling them
-format constructors is more precise. By default, interpolation uses
-~{...}~ and lets us embed named bindings directly.
+Format strings are special because they aren't strings at all. They
+allow interpolation and are desugared into generalized variant
+constructors, much like in OCaml. They retain the "string" designation
+purely for convenience and similarity, though calling them format
+constructors is more precise. By default, interpolation uses ~{...}~ and
+lets us embed name bindings directly.
 
-#+begin_src clojure
-(val d "interpolate")
-
-(val d f"I can {d} values!") ; I can interpolate values!
+#+begin_src scala
+val str_1 = "interpolate"
+val str_2 = f"I can {str_1} values!" // I can interpolate values!
 #+end_src
 
-Alternatively, we can also utilize the constructor form. Note that we
-can't mix the literal and constructor forms together. We will dive
-deeper into algebraic data types later.
+Additionally, we can use the constructor form.
 
-#+begin_src clojure
-(val d (f"I can {} values!" d))
+#+begin_src scala
+val str = f"It is a {} {}!" "nice" "day" // It is a nice day!
 #+end_src
 
-** 3.4. Chaining and interpolation
+You can also specify the interpolation targets using indices.
+
+#+begin_src scala
+val str = f"It is a {1} {0}!" "day" "nice" // It is a nice day!
+#+end_src
+
+This extends to raw format constructors, where all escape sequences
+are kept intact.
+
+#+begin_src scala
+val str = rf"A raw {}!\n" "format string" // A raw format string!\n
+#+end_src
+
+** 3.4. Format chaining
 
 Format constructors also support chaining, which alter the
-interpolation semantics accordingly.
+interpolation semantics accordingly. In the following example, ~ff~ shifts the interpolation target from ~{...}~ to ~{{...}}~.
 
-#+begin_src clojure
-(val d ff"I can {{d}} values!") ; `ff` shifts the interpolation target
-                                ; from {...} to {{...}}.
+#+begin_src scala
+val str_1 = "Hello!"
+val str_2 = ff"Works too: {{str_1}}" // Works too: Hello!
 #+end_src
 
-The rule of thumb follows a predictable pattern: ~f -> {...}~, ~ff ->
-{{...}}~, ~fff -> {{{...}}}~, or more generally, ~f_n -> {_n ... }_n~.
+The rule of thumb follows a predictable pattern:
++ ~f -> {...}~
++ ~ff -> {{...}}~
++ ~fff -> {{{...}}}~
++ or more generally, ~f_n -> {_n ... }_n~
 
-Raw format constructors are available and support chaining as well.
+Raw formats constructors support chaining as well.
 
-#+begin_src clojure
-(val d (rff"I can {{}} values and raw literals like \n" d))
+#+begin_src ocaml
+val str_1 = "interpolate"
+val str_2 = rff"I can {{str_1}} values and hold raw literals like\n"
 #+end_src
 
 ** 3.5. Printing with format constructors
 
 Now, we've everything required to start printing values. Let's
-reimplement the ~greet~ function to print the value directly rather
-than returning a string.
+reimplement the ~greet~ function to print the value directly rather than
+returning a string. In the following example, ~<>~ is a semi-group append
+function which works for string concatenation.
 
-#+begin_src clojure
-(val greet [name]
-  ; `<>` is a semigroup append function. Since string concatenation
-  ; forms a free semigroup, it performs a string concatenation.
-  (println (f"{}" (<> "Hello, " name))))
+#+begin_src ocaml
+val greet name =
+  println f"{}" ("Hello, " <> name)
 #+end_src
 
-~println~ always expects a format constructor; we can't pass a
-standard string as its argument directly. To convert format strings
-into plain strings, we can use the ~String/from-format~ function.
+~println~ always expects a format constructor; we can't pass a standard
+string as its argument directly. To convert format strings into plain
+strings, we can use the ~string.from_format~ function.
 
-#+begin_src clojure
-(val to-embed "World")
-(String/from-format f"Hello, {to-embed}!") ; Hello, World!
+#+begin_src ocaml
+val () =
+  val embed = "World" in
+  string.from_format f"Hello, {embed}!" |> ignore
 #+end_src
 
 * 4. Brief view of data-structures
@@ -488,43 +426,70 @@ into plain strings, we can use the ~String/from-format~ function.
 ** 4.1. Lists
 
 Lists are dynamic, ordered, homogeneous singly-linked lists. Lists are
-persistent data structures; it is immutable and relies on structural
-sharing to make copying efficient.
+persistent data structures; they are immutable and relies on
+structural sharing to make copying efficient.
 
-#+begin_src clojure
-(val lst '(1 2 3))
+#+begin_src ocaml
+val nums = [1, 2, 3]
 #+end_src
 
 Lists and singly linked lists; they do not provide language syntax for
-random access. However, we can use the ~List/nth~ function to walk the
-list and access specific values at the cost of indirection. ~List/nth~
-returns a ~option~ constructor.
+random access. However, we can use the ~list.nth~ function to walk the
+list and access specific values at the cost of indirection.
 
-#+begin_src clojure
-(println (f"{}" (List/nth 1 lst))) ; (Some 2)
+#+begin_src scala
+val () =
+  val nums = [1, 2, 3] in
+  println f"{}" (list.nth 1 nums) // ERROR! Unsatisfied context.
+#+end_src
+
+~list.nth~ can fail if the index is out of bounds. The plausibility of
+failure is reflected as a side-effect in the capability context.
+Converting such side-effects to an ~option~ is justified in cases like
+these. This can be done using the ~failure.bounds.to_option~ function
+which handles such side-effects and returns an optional value.
+
+#+begin_src scala
+val () =
+  val nums = [1, 2, 3] in
+  fun () -> list.nth 1 nums
+  |> failure.bounds.to_option
+  |> println // Some 2
 #+end_src
 
 Lists are intertwined with the cons function ~::~. The following
-declaration is semantically identical to the first:
+term is semantically identical to the first:
 
-#+begin_src clojure
-(val lst (:: 1 (:: 2 (:: 3 '()))))
+#+begin_src ocaml
+val nums = 1 :: 2 :: 3 :: []
 #+end_src
 
 We can always prepend more elements structurally.
 
-#+begin_src clojure
-(val lst-new (:: 0 lst))
+#+begin_src ocaml
+val new_nums = 0 :: nums
 #+end_src
 
-We can also use the ~match~-form to deconstruct lists. We'll look more
-into ~match~-forms when we introduce variant constructors.
+We can also use ~match~ to deconstruct lists.
 
-#+begin_src clojure
-(match lst
-  '()         (println f"The list is empty")
-  (:: head _) (println f"The first element is {head}"))
-;;         ^ we discard the tail here.
+#+begin_src scala
+val () =
+  val nums = [1, 2, 3] in
+  match nums with
+  | [] -> println f"This list is empty!"
+  | head :: _ -> println f"The first element is {head}!"
+  // The first element is 1!
+#+end_src
+
+Alternatively, we can thread ~nums~ instead.
+
+#+begin_src scala
+val () =
+  val nums = [1, 2, 3] in
+  nums |> match
+  | [] -> println f"This list is empty!"
+  | head :: _ -> println f"The first element is {head}"
+  // The first element is 1!
 #+end_src
 
 ** 4.2. Arrays
@@ -532,59 +497,69 @@ into ~match~-forms when we introduce variant constructors.
 Arrays are fixed-sized, contiguous, homogeneous collections. Unlike in
 OCaml, Miru arrays are immutable.
 
-#+begin_src clojure
-(val arr [| 1 2 3 |])
+#+begin_src ocaml
+val arr = [| 1, 2, 3 |]
 #+end_src
 
-Arrays fields can be accessed by their index using field inspection
-reader ~/[...]~ starting at ~0~.
+Array elements can be accessed by their zero-based index using the ~.[]~
+function. While built-in types like arrays receive special treatment
+from the compiler, Miru also lets us reuse ~.[]~ for user-defined
+types. This also extends to ~.()~ and ~.{}~. Conventionally, ~.[]~ should be
+used for indexing-like operations, ~.()~ for scoping and ~.{}~ for value
+construction. They are often paired with other symbols to represent
+more specific operations. We will explore how this works in detail
+when we cover contextual capabilities.
 
-#+begin_src clojure
-(println (f"{}" arr/[2])) ; 3
+#+begin_src scala
+val () =
+  val nums = [| 1, 2, 3 |] in
+  println f"{}" arr.[2]; // 3
 #+end_src
 
 Miru arrays are ~N~-dimensional and column-major. They are stored
 contiguously in memory, and require precise offset calculations to
-access elements. The field inspection reader ~/[...]~ validates direct
-indexes, but can't validate indirect indexes. When indexing fails, an
-effect is performed and reflected in the effect row. Converting these
-effects to an optional is justified in many cases. This can be done
-using ~Array/optify~ which intercepts such effects and returns an
-~option~.
+access elements. The compiler validates direct indexes at
+compile-time, but fails to validate indirect indexes. In such cases, a
+side-effect is reflected in the capability context. We can reuse
+~failure.bounds.to_option~ here.
 
-#+begin_src clojure
-(println (f"{}" (Array/optify arr/[2]))) ; (Some 3)
-(println (f"{}" (Array/optify arr/[6]))) ; (None)
+#+begin_src scala
+val () =
+  val nums = [| 1, 2, 3 |] in
+  fun () -> arr.[i] // Some dynamic index `i` causing out-of-bounds.
+  |> failure.bounds.to_option
+  |> println // None
 #+end_src
 
-Let's take a deeper look into how ~N~-dimensional arrays are written.
+Let's look at a 2D example. Of note, indexing still uses ~[i, j, ...]~
+even though the underlying layout is column-major.
 
-#+begin_src clojure
-(val arr [| 1 4 7 |   ; Pipes are used to segment dimensions.
-            2 5 8 |   ; Dimension = (no. of pipes) + 1.
-            3 6 9 |])
-
-(println (f"{}" arr/[2 1])) ; 8
-;;                  ^^^^^ is [column row]
+#+begin_src scala
+val () =
+  val arr = [| 1, 4, 7 | // Pipes are used to segment dimensions.
+               2, 5, 8 |
+               3, 6, 9 |] in
+  println f"{}" arr.[1, 2] // 8
 #+end_src
 
-We can also access elements by offsets using ~Array/nth-offset~,
-returning an ~option~. In this example, the offset must be a
-pre-calculated using the formula ~offset = (column * height) + row~
-which equates to ~7~.
+~||~ would make a 3D tensor, ~|||~ would make a 4D tensor and such. To
+generalize, ~dimension = (no. of consecutive pipes) + 1~.
 
-#+begin_src clojure
-(println (f"{}" (Array/nth-offset 8 arr))) ; (Some 9)
+We can also access elements by offsets using ~.%[]~. In this 2D example,
+the offset must be a pre-calculated using the formula ~offset =
+(column * height) + row~ which equates to ~7~.
+
+#+begin_src ocaml
+val () =
+  val arr = [| 1, 4, 7 |
+               2, 5, 8 |
+               3, 6, 9 |] in
+  println f"{}" arr.%[7] // 8
 #+end_src
 
-The aforementioned formula is only valid for 2D-arrays. Because offset
-calculation is extremely common, we can use ~Array/offset~ going
-forward.
-
-#+begin_src clojure
-(println (f"{}" (Array/nth-offset (Array/offset '(2 1)) arr)))
-;;      Dimensions are represented using a list ^^^^^^
-#+end_src
+As noted before, the compiler will validate all direct indices at
+compile-time, and only reflect a side-effect when it can't prove
+indexing infallibility. 
 
 ** 4.3. Mutable arrays
 
@@ -595,38 +570,34 @@ though we will emulate one later. We'll also look into mutability
 tracking in later chapters. For now, let's ignore the handling
 semantics and explore the properties of mutable arrays.
 
-#+begin_src clojure
-(val arr [! 1 2 3 !])
-
-;; We can use the same `/[...]` operator.
-(println (f"{}" arr/[2])) ; 3
-
-;; `Array/nth-offset` works for both `Array` and `Mut-array` using
-;; contextual implicits. We'll look into them later.
-(println (f"{}" (Array/nth-offset 1 arr))) ; (Some 2)
+#+begin_src scala
+val () =
+  val arr = [! 1, 2, 3 !] in
+  // Reuses the `.[]` function.
+  println f"{}" arr.[2]; // 3
+  // For a 1D array, offset is the same as the index.
+  println f"{}" arr.%[1] // 1
 #+end_src
 
 Miru provides a universal mutating primitive ~<-~, that can be used to
 mutate specific fields of mutable data structures in-place.
 
-#+begin_src clojure
-(<- arr/[2] 4)
-(println (f"{}" arr/[2])) ; 4
+#+begin_src ocaml
+val () =
+  arr.[2] <- 4;
+  println f"{}" arr.[2] // 4
 #+end_src
 
 Mutable arrays can also be ~N~-dimensional but their shape is fixed.
 
-#+begin_src clojure
-(val arr [! 1 4 7 |
-            2 5 8 |
-            3 6 9 !])
-
-(println (f"{}" arr/[2 1])) ; 8
-
-(<- arr/[2 1] 10)
-
-;; There is no separate `Mut-array/offset` either.
-(println (f"{}" (Array/nth-offset (Array/offset '(2 1)) arr)))
+#+begin_src ocaml
+val () =
+  val arr = [! 1, 4, 7 |
+               2, 5, 8 |
+               3, 6, 9 !] in
+  println f"{}" arr.[1, 2]; // 10
+  arr.[1, 2] <- 10;
+  println f"{}" arr.%[7] // 10
 #+end_src
 
 ** 4.4. Dynamic arrays
@@ -647,22 +618,13 @@ arrays or any data-structure with interior mutability. For now, let's
 ignore the handling semantics and explore the properties of dynamic
 arrays.
 
-#+begin_src clojure
-(val dyn-arr [~ 1 2 3 4 5 6 7 8 9 ~])
-
-(println (f"{}" dyn-arr/[5])) ; 6
-
-;; Push a new element to the dynamic array. Functions ending in `!`
-;; are in-place mutating by convention.
-(Dyn-array/push! 10 dyn-arr)
-
-;; Pop elements as needed.
-(Dyn-array/pop! dyn-arr)
-
-;; No `nth-offset` here because dynamic arrays are always 1D.
-(println (f"{}" (Dyn-array/nth 8 dyn-arr))) ; (Some 9)
-
-(val arr (Array/from-dyn '(3 3) dyn-arr)) ; Zero-copy cast.
+#+begin_src scala
+val () =
+  val dyn_arr = [~ 1, 2, 3, 4, 5, 6, 7, 8, 9 ~] in
+  println f"{}" dyn_arr.[5]; // 6
+  dyn_array.push 10 dyn_arr;
+  dyn_array.pop dyn_arr;
+  array.from_dyn [3, 3] dyn_arr |> ignore // Zero-copy cast.
 #+end_src
 
 ** 4.5. Views
@@ -670,7 +632,7 @@ arrays.
 Non-owning or borrowed views are as important as owning data
 containers. They allow Miru to provide natural, non-copying slicing
 operations using strided subsections. Let's explore the three view
-types Miru provides: ~string-view~, ~array-view~ and ~mut-array-view~ and
+types Miru provides: ~string_view~, ~array_view~ and ~mut_array_view~ and
 their respective modules. Views are deeply intertwined with modalities
 (an implementation of structural co-effects) and borrowing, which we
 will explore in further detail later.
@@ -686,33 +648,33 @@ Base provides five set variants: CHAMP sets, hash sets, sorted sets,
 ordered sets, and bit sets. Let's take a brief look at them all at
 once.
 
-#+begin_src clojure
-;; CHAMP sets are the default set implementation in Miru. They are
-;; immutable, persistent, purely applicative, unordered, homogeneous
-;; collections that enforce unique elements.
-(Set/from-list '(1 2 3))
-;; or the alias:
-(Champ-set/from-list '(1 2 3))
+#+begin_src scala
+// CHAMP sets are the default set implementation in Miru. They are
+// immutable, persistent, purely applicative, unordered, homogeneous
+// collections that enforce unique elements.
+set.from_list [1, 2, 3]
+// or the alias:
+champ_set.from_list [1, 2, 3]
 
-;; Hashsets are mutable, non-persistent, unordered (hash-based) linear
-;; collections.
-(Base/Containers/Hash-set/from-list '(1 2 3))
+// Hash sets are mutable, non-persistent, unordered (hash-based) linear
+// collections.
+base.containers.hash_set.from_list [1, 2, 3]
 
-;; Sorted sets are immutable, persistent, value-ordered (Persistent
-;; B-Tree) collections.
-(Base/Containers/Sorted-set/from-list '(1 2 3))
-;; or the alias:
-(Base/Containers/B-tree-set/from-list '(1 2 3))
+// Sorted sets are immutable, persistent, value-ordered (Persistent
+// B-Tree) collections.
+base.containers.sorted_set.from_list [1, 2, 3]
+// or the alias:
+base.containers.b_tree_set.from_list [1, 2, 3]
 
-;; Ordered sets are immutable, persistent, insertion-ordered (Linked
-;; CHAMP) collections.
-(Base/Containers/Ordered-set/from-list '(1 2 3))
-;; or the alias:
-(Base/Containers/Linked-champ-set/from-list '(1 2 3))
+// Ordered sets are immutable, persistent, insertion-ordered (Linked
+// CHAMP) collections.
+base.containers.ordered_set.from_list [1, 2, 3]
+// or the alias:
+base.containers.linked_champ_set.from_list [1, 2, 3]
 
-;; Bit sets are mutable or unboxed, bitwise-packed sets of
-;; non-negative integers.
-(Base/Containers/Bit-set/from-list '(0 1 1 0))
+// Bit sets are mutable or unboxed, bitwise-packed sets of
+// non-negative integers.
+base.containers.bit_set.from_list [0, 1, 1, 0]
 #+end_src
 
 ** 4.7. Maps
@@ -720,30 +682,30 @@ once.
 Base provides four map variants: CHAMP maps, hash maps, sorted maps,
 and ordered maps. Let's take a brief look at them all at once.
 
-#+begin_src clojure
-;; CHAMP maps are the default map implementation in Miru. They are
-;; immutable, persistent, purely applicative, unordered, homogeneous
-;; key-value collections.
-(Map/from-list '(["id" 1] ["id-2" 2])) ; List of 2-tuple (pair).
-;; or the alias:
-(Champ-map/from-list '(["id" 1] ["id-2" 2]))
+#+begin_src scala
+// CHAMP maps are the default map implementation in Miru. They are
+// immutable, persistent, purely applicative, unordered, homogeneous
+// key-value collections.
+map.from_list [("id", 1), ("id-2", 2)] // List of 2-tuple (pair).
+// or the alias:
+champ_map.from_list [("id", 1), ("id-2", 2)]
 
-;; Hashmaps are mutable, non-persistent, unordered (hash-based) linear
-;; key-value maps.
-(Base/Containers/Hash-map/from-list '(["id" 1] ["id-2" 2]))
+// Hashmaps are mutable, non-persistent, unordered (hash-based) linear
+// key-value maps.
+base.containers.hash_map.from_list [("id", 1), ("id-2", 2)]
 
-;; Sorted maps are immutable, persistent, value-ordered (Persistent
-;; B-Tree) key-value maps. Orders entries by key comparison to enable
-;; range queries and bounds slicing.
-(Base/Containers/Sorted-map/from-list '(["id" 1] ["id-2" 2]))
-;; or the alias:
-(Base/Containers/B-tree-map/from-list '(["id" 1] ["id-2" 2]))
+// Sorted maps are immutable, persistent, value-ordered (Persistent
+// B-Tree) key-value maps. Orders entries by key comparison to enable
+// range queries and bounds slicing.
+base.containers.sorted_map.from_list [("id", 1), ("id-2", 2)]
+// or the alias:
+base.containers.b_tree_map.from_list [("id", 1), ("id-2", 2)]
 
-;; Ordered maps are immutable, persistent, insertion-ordered (Linked
-;; CHAMP) key-value maps.
-(Base/Containers/Ordered-map/from-list '(["id" 1] ["id-2" 2]))
-;; or the alias:
-(Base/Containers/Linked-champ-map/from-list '(["id" 1] ["id-2" 2]))
+// Ordered maps are immutable, persistent, insertion-ordered (Linked
+// CHAMP) key-value maps.
+base.containers.ordered_map.from_list [("id", 1), ("id-2", 2)]
+// or the alias:
+base.containers.linked_champ_map.from_list [("id", 1), ("id-2", 2)]
 #+end_src
 
 Mutable hash sets and hash maps can function as accumulators for the
@@ -752,3 +714,248 @@ arrays. However, unlike the latter, converting between hash variants
 and persistent variants is not zero-copy and will allocate due to
 layout differences.
 
+* 5. Types
+
+** 5.1. Type aliases
+
+We can create type aliases using the ~type~ keyword.
+
+#+begin_src scala
+type word = int.t option.t // Why would anyone want an optional word :O?
+#+end_src
+
+** 5.2. Recursive and non-recursive types
+
+Types are recursive by default because they are commonly used to
+define self-referential data structures. This example uses variant
+types, which we will explore in detail in later chapters.
+
+#+begin_src ocaml
+type expression =
+| Literal of int.t // Constructors must be capitalized.
+| Variable of string.t
+| Block of statement list.t
+
+and statement =
+| Assignment of string.t * expression
+| If_then_else of expression * statement * statement
+| Void of expression
+#+end_src
+
+Non-recursive types use the ~nonrec~ keyword. This is useful for
+shadowing types.
+
+#+begin_src ocaml
+type nonrec 'a option =
+| Some of 'a
+| None
+#+end_src
+
+** 5.3. Private types
+
+Private types allow us to expose a type's structure or representation
+for reading and inspection outside its defining module while
+restricting creation and modification. We create them using the
+~private~ keyword.
+
+#+begin_src scala
+type account =
+//   ^^^^^^^ *1
+  private { owner : string.t, balance : int.t }
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ *2
+// *1 = `account` is public; anyone can read fields like `acc.balance`.
+// *2 = `private` restricts direct record creation outside the module.
+#+end_src
+
+They work in tandem with the module system; we'll explore more
+concrete examples in later chapters.
+
+* 6. Within product types
+
+** 6.1. Tuples
+
+Tuples are immutable, fixed-sized collections of heterogeneous
+elements. Tuples are unboxed structural product types. In fact, they
+are just a syntactic sugar around unboxed records. This allows us to
+use the same ~.~ qualifier to access the index of a tuple directly. Of
+note, they do not support dynamic indexing.
+
+#+begin_src scala
+val () =
+  val tup = (1, 2.0, "Hello World") in
+  println f"{}" tup.1 // 2.0
+#+end_src
+
+Tuples can be destructured using both ~val~ and ~match~ keywords.
+
+#+begin_src scala
+val () =
+  val tup = (1, 2.0, 3.5) in
+  val (_, b, _) = tup in
+  println f"{b}" // 2.0
+#+end_src
+
+We can also use the ~box~ keyword to box a tuple, or any unboxed value.
+This changes the ~layout kind~ of the value, which interacts with
+selective monomorphization in distinct ways. That said, boxed values
+are trivially allocatable on the stack via logical regions.
+
+#+begin_src scala
+val () =
+  val tup = box (1, 2.0, 3.5) in
+  val (_, b, _) = tup in
+  println f"{b}" // 2.0
+#+end_src
+
+** 6.2. Records
+
+Records are product types, just like tuples. They are structural by
+default with a closed tail (~exact~ fields; also called closed records),
+but can be made row-polymorphic to enable an open tail (~at-least~
+fields; also called open records). Similar to tuples, we can access
+the fields of a record using the ~.~ qualifier followed by the field
+name.
+
+#+begin_src ocaml
+val () =
+  val record = { a = 1, b = 2, c = 3 } in
+  println f"{}" (record.a + record.b + record.c)
+#+end_src
+
+Records are boxed by default unlike tuples. But, we can use the ~unbox~
+keyword to unbox it for us. As noted before, unboxed records are the
+default representation of tuples.
+
+#+begin_src ocaml
+val () =
+  val record = unbox { a = 1, b = 2, c = 3 } in
+  println f"{}" (record.a + record.b + record.c)
+#+end_src
+
+We can use the ~open~ keyword to splat the visible fields of a record as
+values in the immediate scope. This shadows old bindings with the same
+name as the fields if any.
+
+#+begin_src ocaml
+val () =
+  val record = { a = 1, b = 2, c = 3 } in
+  val open record in
+  println f"{}" (a + b + c)
+#+end_src
+
+Records also support local opens using the ~.()~ function. The previous
+example can be re-written as:
+
+#+begin_src ocaml
+val () =
+  val record = { a = 1, b = 2, c = 3 } in
+  println f"{}" record.(a + b + c)
+#+end_src
+
+We can alias structural shapes using the ~type~ keyword. Of note, this
+does not generate a nominal identity.
+
+#+begin_src scala
+type abc = { a : int, b : int, c : int }
+type abc_rev = { c : int, b : int, a : int }
+
+val add (record : abc) =
+  record.(a + b + c)
+
+val () =
+  // `abc` and `abc_rev` have the same structural shape.
+  val record : abc_rev = { a = 1, b = 2, c = 3 } in
+  println f"{}" (add record) // 6
+#+end_src
+
+We can use the ~distinct~ keyword to assign a nominal identity to a
+signature. Then, use the ~<type>.{...}~ syntax to construct nominal
+record values. Such records are simply called nominal records.
+
+#+begin_src scala
+type distinct abc = { a : int, b : int, c : int }
+type distinct abc_rev = { c : int, b : int, a : int }
+
+val add (record : abc) =
+  record.(a + b + c)
+
+val () =
+  val record = abc_rev.{ a = 1, b = 2, c = 3 } in
+  println f"{}" (add record)
+//                   ^^^^^^ ERROR: Expected value of type `abc`.
+//                                 Got value of type `abc_rev`.
+#+end_src
+
+We can destructure records just like tuples and rename fields.
+
+#+begin_src scala
+val () =
+  val r1 = { a = 1, b = 2, c = 3 } in
+  val r2 = abc.{ a = 2, b = 3, c = 4 } in
+  
+  // Destructuring all fields.
+  val { a, b, c } = r1 in
+  // Nominal destructuring must specify the type.
+  // `old = new` is the rename scheme.
+  val abc.{ a = d, b = e, c = f } = r2 in
+
+  // Destructuring some fields. The rest are consumed by the `..`
+  // row tail.
+  val { a, .. } = r1 in
+  // This is the only place in the language where nominal types
+  // interact directly with the row tail. This is a pattern, not
+  // a value. There are no nominal open tail records.
+  val abc.{ c, b, .. } = r2 in
+
+  a + b + c + d + e + f // 15
+#+end_src
+
+We can coerce a closed record to a nominal type using the explicit
+coercion operator ~:>~. This only works given the structural shape of
+the nominal type matches the shape of the closed record.
+
+#+begin_src scala
+type distinct session = { id : string, name : string }
+
+val () =
+  // Using `:>` in a dedicated signature.
+  val s1 :> session
+  val s1 = { id = "Miru", name = "Initial Session" } in
+
+  // Inlining `:>`; this will infer the type automatically.
+  val s1 = { id = "Miru", name = "Initial Session" } :> session in
+  
+  // Or, using a lexical shadow.
+  val s1 = { id = "Miru", name = "Initial Session" } in
+  val s1 = s1 :> session in
+  s1 |> ignore
+#+end_src
+
+** 6.2. Row-polymorphism in records
+
+To opt into open tail subtyping, we can append a row tail ~..~ to the
+record. The row tail can also be named, e.g. ~..r~.
+
+When pattern matching open tail records, the pattern must always
+contain the row tail.
+
+#+begin_src scala
+val () =
+  val { id, name, .. } = { id = 1, name = "Miru", .. } in
+  println f"{}, {}" id name // 1, Miru
+#+end_src
+
+We can coerce an open record to a nominal type in case it using the
+explicit coercion operator ~:>~. The shape of the nominal type must be a
+strict subset of the open shape in question. All additional fields,
+are consumed by the row operator ~..~ and made inaccessible.
+
+#+begin_src scala
+val () =
+  val s1 = { id = "Miru", name = "Initial Session", other = 90, .. } in
+  //                   Consumed by the row operator ^^^^^^^^^^^^^^
+  val s1 = s1 :> session in
+  println f"{}" s1.id; // Miru
+  println f"{}" s1.other
+  //               ^^^^^ ERROR: Unbound field 'other'.
+#+end_src

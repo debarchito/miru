@@ -31,7 +31,7 @@
   (bwd
    (= "2.3.0"))
   (alcotest
-   (= "1.9.1"))
+   (= "1.10.2"))
   (dune-cargo-build
    (= "0.2.2")))
  (tags ("miru")))
