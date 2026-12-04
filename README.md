@@ -29,7 +29,7 @@ around (hence the name "cover"; the term is derived from topological covers).
 > and native N-D tensor extensions to Miru. Once the draft is somewhat
 > solidified, I'll start re-implementing sections.
 
-- [miru-rtl](./miru-rtl) or Miru runtime library is written in Rust. It is built
+- [miru-rt](./miru-rt) or Miru runtime library is written in Rust. It is built
   to be embedable. (This replaced `miru-core` in case you are trying to find
   it).
 - [miru](./miru) holds the lowering tools (source -> bytecode, and source ->
@@ -53,7 +53,7 @@ direnv allow
 dune exec miru-repl
 ```
 
-Alternatively, Miru integrates deeply with the Nix ecosystem (partly cause I use
+Alternatively, Miru integrates deeply with the Nix ecosystem (party cause I use
 Nix for everything). So, you can build and run the REPL directly using:
 
 ```fish

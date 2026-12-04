@@ -1,10 +1,8 @@
-
-*NOTE:* This document outlines the language's design, feature sets,
+*NOTE:* This document outlines the language design, feature sets,
 trade offs, soundness and related aspects. It aims to provide a
 detailed and unambiguous reference to build off of. It is an ongoing
 process, and nothing is finalized; things can and will change with
 time.
-#+end_quote
 
 Miru is a strictly evaluated functional language from the ML
 family. It aims to compose bleeding edge computer science research in
@@ -933,8 +931,7 @@ val () =
 
 ** 6.2. Row-polymorphism in records
 
-To opt into open tail subtyping, we can append a row tail ~..~ to the
-record. The row tail can also be named, e.g. ~..r~.
+To opt into open tail subtyping, we can append a row tail ~..~ to the record. The row tail can also be named, e.g. ~..r~.
 
 When pattern matching open tail records, the pattern must always
 contain the row tail.

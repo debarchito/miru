@@ -1,2 +1,4 @@
 hard_tabs = false
 tab_spaces = 2
+wrap_comments = true
+comment_width = 100
